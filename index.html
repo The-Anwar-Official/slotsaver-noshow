@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SlotSaver — Cut appointment no-shows</title>
+<style>
+:root{--bg:#0b0e13;--card:#141a22;--line:#232c38;--text:#e8edf3;--muted:#93a1b3;--accent:#c8f169;--danger:#ff7a6b;--warn:#ffc46b}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:34px;margin:0;letter-spacing:-.5px}h1 span{color:var(--accent)}
+.sub{color:var(--muted);margin:8px 0 24px;max-width:640px;line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.stat b{font-size:26px;display:block}.stat small{color:var(--muted)}
+.cols{display:grid;grid-template-columns:340px 1fr;gap:16px}@media(max-width:820px){.cols{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
+input,select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0e131b;color:var(--text);font-size:15px}
+button{cursor:pointer;border:0;border-radius:10px;padding:10px 14px;font-weight:600;font-size:14px}
+.primary{background:var(--accent);color:#131a08;width:100%;margin-top:16px;padding:13px}
+.ghost{background:#1c2531;color:var(--text);border:1px solid var(--line)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.appt{border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px;background:#10161f}
+.appt h3{margin:0 0 4px;font-size:17px}.meta{color:var(--muted);font-size:13px;line-height:1.6}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;margin-left:8px;vertical-align:2px}
+.High{background:#3a1d1a;color:var(--danger)}.Medium{background:#38301c;color:var(--warn)}.Low{background:#22301c;color:var(--accent)}
+a.wa{background:#1faa55;color:#fff;text-decoration:none;padding:9px 13px;border-radius:10px;font-weight:600;font-size:14px;display:inline-block}
+.empty{color:var(--muted);text-align:center;padding:34px 10px;line-height:1.6}
+footer{color:var(--muted);font-size:13px;margin-top:26px;line-height:1.6}
+</style></head><body><div class="wrap">
+<h1>Slot<span>Saver</span></h1>
+<p class="sub">Solo physio, chiro, salon ya clinic ke liye — kaunsi appointment no-show ho sakti hai, pehle pata karo. Ek tap me WhatsApp reminder bhejo. Data sirf isi browser me rehta hai, koi server nahi, paisa zero.</p>
+<div class="grid" id="stats"></div>
+<div class="cols">
+<div class="card">
+<label>Clinic / business name</label><input id="clinic" placeholder="e.g. Sharma Physio Clinic">
+<label>Patient / client name *</label><input id="name" placeholder="e.g. Rahul Verma">
+<label>WhatsApp number (10-digit India OK)</label><input id="phone" inputmode="tel" placeholder="98765 43210">
+<label>Service</label><input id="service" placeholder="e.g. Physiotherapy session" value="Physiotherapy session">
+<label>Date &amp; time *</label><input id="when" type="datetime-local">
+<label>Fee (₹)</label><input id="fee" type="number" min="0" value="600">
+<label>Past no-shows by this person</label><input id="past" type="number" min="0" value="0">
+<label><input id="confirmed" type="checkbox" style="width:auto"> Already confirmed</label>
+<button class="primary" id="add">Add appointment</button>
+<div class="row">
+<button class="ghost" id="demo">Load demo data</button>
+<button class="ghost" id="csv">Export CSV</button>
+<button class="ghost" id="lang">Message: English</button>
+</div>
+</div>
+<div class="card"><h2 style="margin-top:0">Appointments</h2><div id="list"></div></div>
+</div>
+<footer>Risk score ek simple estimate hai (past no-shows + confirmation + timing) — guarantee nahi. Reminder WhatsApp par aapke apne number se jata hai (click-to-send), isliye SMS ka kharcha nahi. Consent wale patients ko hi message karein.</footer>
+</div>
+<script src="logic.js"></script>
+<script>
+var KEY="slotsaver-v1", lang="en";
+var state=JSON.parse(localStorage.getItem(KEY)||'{"clinic":"","items":[]}');
+function save(){localStorage.setItem(KEY,JSON.stringify(state));render();}
+function esc(s){return String(s||"").replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function render(){
+ document.getElementById("clinic").value=state.clinic||"";
+ var st=SlotSaver.stats(state.items);
+ document.getElementById("stats").innerHTML=
+  [["Today upcoming",st.today],["Upcoming total",st.upcoming],["High-risk slots",st.atRiskCount],
+   ["Revenue at risk","₹"+st.atRiskRevenue.toLocaleString("en-IN")],["No-show rate",st.noShowRate+"%"]]
+  .map(function(x){return '<div class="stat"><b>'+x[1]+'</b><small>'+x[0]+'</small></div>';}).join("");
+ var items=state.items.slice().sort(function(a,b){return new Date(a.when)-new Date(b.when);});
+ document.getElementById("list").innerHTML=items.length?items.map(function(a){
+  var score=SlotSaver.riskScore(a),label=SlotSaver.riskLabel(score);
+  var link=a.status==="upcoming"?SlotSaver.whatsAppLink(a,state.clinic||"our clinic",lang):"";
+  return '<div class="appt"><h3>'+esc(a.name)+'<span class="badge '+label+'">'+label+' risk '+score+'</span></h3>'+
+   '<div class="meta">'+esc(a.service)+' · '+new Date(a.when).toLocaleString("en-IN")+' · ₹'+esc(a.fee)+
+   ' · '+(a.confirmed?"Confirmed":"Not confirmed")+' · Status: '+esc(a.status)+'</div>'+
+   '<div class="row">'+(link?'<a class="wa" target="_blank" rel="noopener" href="'+link+'">WhatsApp reminder</a>':"")+
+   (a.status==="upcoming"?'<button class="ghost" data-act="confirm" data-id="'+a.id+'">Mark confirmed</button>'+
+   '<button class="ghost" data-act="done" data-id="'+a.id+'">Done</button>'+
+   '<button class="ghost" data-act="noshow" data-id="'+a.id+'">No-show</button>':"")+
+   '<button class="ghost" data-act="del" data-id="'+a.id+'">Delete</button></div></div>';
+ }).join(""):'<div class="empty">Abhi koi appointment nahi.<br>Left side se add karo, ya demo data load karke dekho.</div>';
+}
+document.getElementById("clinic").addEventListener("input",function(e){state.clinic=e.target.value;localStorage.setItem(KEY,JSON.stringify(state));});
+document.getElementById("add").onclick=function(){
+ var name=document.getElementById("name").value.trim(),when=document.getElementById("when").value;
+ if(!name||!when){alert("Name aur date/time zaroor bharein.");return;}
+ state.items.push({id:Date.now(),name:name,phone:document.getElementById("phone").value,
+  service:document.getElementById("service").value||"Appointment",when:when,
+  fee:Number(document.getElementById("fee").value)||0,pastNoShows:Number(document.getElementById("past").value)||0,
+  confirmed:document.getElementById("confirmed").checked,status:"upcoming"});
+ save();
+};
+document.getElementById("list").onclick=function(e){
+ var b=e.target.closest("button");if(!b)return;
+ var a=state.items.find(function(x){return x.id==b.dataset.id;});if(!a)return;
+ if(b.dataset.act==="del")state.items=state.items.filter(function(x){return x!==a;});
+ else if(b.dataset.act==="confirm")a.confirmed=true;
+ else a.status=b.dataset.act;
+ save();
+};
+document.getElementById("demo").onclick=function(){
+ var t=Date.now(),h=36e5;
+ state.clinic=state.clinic||"Sharma Physio Clinic";
+ state.items=[
+  {id:1,name:"Rahul Verma",phone:"9876543210",service:"Physiotherapy session",when:new Date(t+2*h).toISOString(),fee:600,pastNoShows:2,confirmed:false,status:"upcoming"},
+  {id:2,name:"Priya Singh",phone:"9812345678",service:"Back pain follow-up",when:new Date(t+26*h).toISOString(),fee:800,pastNoShows:0,confirmed:true,status:"upcoming"},
+  {id:3,name:"Amit Kumar",phone:"9900011122",service:"Sports rehab",when:new Date(t+50*h).toISOString(),fee:1000,pastNoShows:1,confirmed:false,status:"upcoming"}];
+ save();
+};
+document.getElementById("csv").onclick=function(){
+ var blob=new Blob([SlotSaver.toCSV(state.items)],{type:"text/csv"});
+ var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="slotsaver.csv";a.click();
+};
+document.getElementById("lang").onclick=function(){
+ lang=lang==="en"?"hinglish":"en";
+ this.textContent="Message: "+(lang==="en"?"English":"Hinglish");render();
+};
+render();
+</script></body></html>
